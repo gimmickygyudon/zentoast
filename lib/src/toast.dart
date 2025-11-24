@@ -75,7 +75,7 @@ class Toast {
   Toast._({
     required this.id,
     required this.builder,
-    this.height = 64,
+    this.height,
     this.category = ToastCategory.general,
   });
 
@@ -85,13 +85,15 @@ class Toast {
   /// passed to the builder so you can call [hide] from within the widget.
   ///
   /// [height] specifies the height of the toast in logical pixels. This is used
-  /// for layout calculations and animations. Defaults to 64.
+  /// for layout calculations and animations. If null, the height will be
+  /// dynamically calculated based on the child widget. Defaults to 64 when not
+  /// provided, but can be set to null explicitly for dynamic height.
   ///
   /// [category] specifies the category of this toast. Used for filtering toasts
   /// in [ToastViewer]. Defaults to [ToastCategory.general].
   factory Toast({
     required Widget Function(Toast data) builder,
-    double height = 64,
+    double? height,
     ToastCategory category = ToastCategory.general,
   }) {
     final id = UniqueKey();
@@ -108,9 +110,9 @@ class Toast {
 
   /// Height of the toast in logical pixels.
   ///
-  /// Used for layout calculations and animations. Should match the actual
-  /// height of the widget returned by [builder].
-  final double height;
+  /// Used for layout calculations and animations. If null, the height will be
+  /// dynamically calculated based on the child widget. Defaults to 64.
+  final double? height;
 
   /// Category of this toast.
   ///
@@ -273,6 +275,7 @@ class ToastProvider extends InheritedWidget {
     required this.indexToastMap,
     required this.willDeleteToastIndex,
     required this.onDragToastIndex,
+    required this.measuredHeights,
     required super.child,
   });
 
@@ -306,12 +309,14 @@ class ToastProvider extends InheritedWidget {
         final indexToastMap = signal<Map<String, int>>(context, {});
         final willDeleteToastIndex = signal<Set<int>>(context, {});
         final onDragToastIndex = signal<Set<int>>(context, {});
+        final measuredHeights = signal<Map<String, double>>(context, {});
 
         return ToastProvider._(
           data: data,
           indexToastMap: indexToastMap,
           willDeleteToastIndex: willDeleteToastIndex,
           onDragToastIndex: onDragToastIndex,
+          measuredHeights: measuredHeights,
           child: child,
         );
       },
@@ -341,6 +346,13 @@ class ToastProvider extends InheritedWidget {
   /// Used internally to pause auto-dismissal during drag gestures.
   @visibleForTesting
   final WritableSignal<Set<int>> onDragToastIndex;
+
+  /// Maps toast IDs to their measured heights.
+  ///
+  /// Used internally to store dynamically measured heights when the toast
+  /// height parameter is null.
+  @visibleForTesting
+  final WritableSignal<Map<String, double>> measuredHeights;
 
   /// Adds a toast to the stack.
   ///
@@ -471,6 +483,145 @@ class ToastViewer extends StatefulWidget {
   State<ToastViewer> createState() => _ToastViewerState();
 }
 
+/// A widget that measures its child and updates the toast height dynamically.
+class _DynamicHeightToast extends StatefulWidget {
+  const _DynamicHeightToast({
+    required this.toast,
+    required this.toastProvider,
+    required this.toastTheme,
+    required this.alignment,
+    required this.getEffectiveHeight,
+    required this.width,
+  });
+
+  final Toast toast;
+  final ToastProvider toastProvider;
+  final ToastTheme toastTheme;
+  final Alignment alignment;
+  final double Function(Toast, ToastProvider) getEffectiveHeight;
+  final double width;
+
+  @override
+  State<_DynamicHeightToast> createState() => _DynamicHeightToastState();
+}
+
+class _DynamicHeightToastState extends State<_DynamicHeightToast> {
+  final GlobalKey _measureKey = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    // Measure after the first frame
+    WidgetsBinding.instance.addPostFrameCallback((_) => _measureChild());
+  }
+
+  @override
+  void didUpdateWidget(_DynamicHeightToast oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // Re-measure if the toast changed or if we need to re-measure
+    if (oldWidget.toast.id != widget.toast.id ||
+        (widget.toast.height == null &&
+         !widget.toastProvider.measuredHeights().containsKey(widget.toast.id))) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _measureChild());
+    }
+  }
+
+  void _measureChild() {
+    if (widget.toast.height != null) return;
+
+    // Use a small delay to ensure layout is complete
+    Future.microtask(() {
+      if (!mounted) return;
+
+      final renderObject = _measureKey.currentContext?.findRenderObject();
+      if (renderObject != null && renderObject is RenderBox) {
+        // Try to get intrinsic height first, fall back to size.height
+        double measuredHeight;
+        try {
+          // Get the intrinsic height if available (works better with Expanded)
+          measuredHeight = renderObject.getMaxIntrinsicHeight(widget.width);
+          // If intrinsic height is infinite or unreasonable, use actual size
+          if (measuredHeight == double.infinity || measuredHeight > 100000) {
+            measuredHeight = renderObject.size.height;
+          }
+        } catch (e) {
+          // Fall back to size if intrinsic height fails
+          measuredHeight = renderObject.size.height;
+        }
+
+        if (measuredHeight > 0 && measuredHeight < 100000) {
+          final currentHeights = widget.toastProvider.measuredHeights();
+          final existingHeight = currentHeights[widget.toast.id];
+          // Update if height changed or if we don't have a measurement yet
+          if (existingHeight == null || (existingHeight - measuredHeight).abs() > 0.1) {
+            widget.toastProvider.measuredHeights({
+              ...currentHeights,
+              widget.toast.id: measuredHeight,
+            });
+          }
+        }
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SignalBuilder(
+      builder: (context) {
+        // Watch the measuredHeights signal to rebuild when height is measured
+        final measuredHeights = widget.toastProvider.measuredHeights();
+        final effectiveHeight = widget.getEffectiveHeight(
+          widget.toast,
+          widget.toastProvider,
+        );
+
+        // If height is null and we haven't measured yet, render without height constraint to measure
+        final needsMeasurement = widget.toast.height == null &&
+                                 !measuredHeights.containsKey(widget.toast.id);
+
+        if (needsMeasurement) {
+          // Phase 1: Render with bounded height constraint for measurement
+          // Use LayoutBuilder to get screen height for a reasonable max constraint
+          return SizedBox(
+            width: widget.width,
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                // Use screen height or a large but reasonable value
+                final maxHeight = MediaQuery.of(context).size.height;
+                return ConstrainedBox(
+                  constraints: BoxConstraints(
+                    minHeight: 0,
+                    maxHeight: maxHeight > 0 ? maxHeight : 10000,
+                  ),
+                  child: Container(
+                    key: _measureKey,
+                    child: widget.toast.builder(widget.toast),
+                  ),
+                );
+              },
+            ),
+          );
+        }
+
+        // Phase 2: Use measured/effective height for layout
+        return SizedBox(
+          height: effectiveHeight + widget.toastTheme.gap,
+          child: ColoredBox(
+            color: Colors.transparent,
+            child: Align(
+              alignment: widget.alignment,
+              child: SizedBox(
+                width: widget.width,
+                child: widget.toast.builder(widget.toast),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
 class _ToastViewerState extends State<ToastViewer> {
   final isHovered = signal(null, false);
   final paused = signal(null, false);
@@ -526,6 +677,17 @@ class _ToastViewerState extends State<ToastViewer> {
     _hoverDebounceTimer = Timer(delay ?? const Duration(milliseconds: 200), () {
       if (!untrack(paused.call)) isHovered(value);
     });
+  }
+
+  /// Gets the effective height for a toast.
+  ///
+  /// Returns the toast's height if provided, otherwise returns the measured
+  /// height from the provider, or 0 if not yet measured.
+  double _getEffectiveHeight(Toast toast, ToastProvider provider) {
+    if (toast.height != null) {
+      return toast.height!;
+    }
+    return provider.measuredHeights()[toast.id] ?? 0.0;
   }
 
   MotionFunction3Builder<Offset, double, double> _buildToastCard(
@@ -625,15 +787,17 @@ class _ToastViewerState extends State<ToastViewer> {
                                   details.globalPosition - globalPosition();
                               manualDragPosition(delta.dy);
                             },
-                            child: SizedBox(
-                              height: toast.height + toastTheme.gap,
-                              child: ColoredBox(
-                                color: Colors.transparent,
-                                child: Align(
+                            child: LayoutBuilder(
+                              builder: (context, constraints) {
+                                return _DynamicHeightToast(
+                                  toast: toast,
+                                  toastProvider: toastProvider,
+                                  toastTheme: toastTheme,
                                   alignment: widget.alignment,
-                                  child: toast.builder(toast),
-                                ),
-                              ),
+                                  getEffectiveHeight: _getEffectiveHeight,
+                                  width: constraints.maxWidth,
+                                );
+                              },
                             ),
                           ),
                         ),
@@ -690,6 +854,16 @@ class _ToastViewerState extends State<ToastViewer> {
         _cleanUpDeleteTimer = Timer(
           const Duration(milliseconds: 250),
           () => batch(() {
+            // Clean up measured heights for removed toasts
+            final removedToastIds = toasts.map((t) => t.id).toSet();
+            final currentHeights = toastProvider.measuredHeights();
+            final cleanedHeights = Map<String, double>.fromEntries(
+              currentHeights.entries.where(
+                (entry) => !removedToastIds.contains(entry.key),
+              ),
+            );
+            toastProvider.measuredHeights(cleanedHeights);
+
             toastProvider.data([]);
             toastProvider.willDeleteToastIndex({});
           }),
@@ -811,16 +985,25 @@ class _ToastViewerState extends State<ToastViewer> {
                         }
 
                         for (var i = 0; i < positionedIndex; i++) {
+                          final effectiveHeight = _getEffectiveHeight(
+                            visualToasts[i],
+                            toastProvider,
+                          );
                           height +=
-                              hovered ? (visualToasts[i].height) + gap : gap;
+                              hovered ? effectiveHeight + gap : gap;
                         }
                         return height;
                       }
 
+                      final effectiveToastHeight = _getEffectiveHeight(
+                        toast,
+                        toastProvider,
+                      );
+
                       final transformY = switch (hovered) {
                         _ when isFirstAppear => -34.0,
                         _ when isMarkDeleted =>
-                          -(toast.height + toastTheme.gap * 2) +
+                          -(effectiveToastHeight + toastTheme.gap * 2) +
                               calculateHeight(),
                         _ => calculateHeight(),
                       };

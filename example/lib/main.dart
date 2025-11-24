@@ -16,14 +16,14 @@ class SonnerToast extends StatelessWidget {
     required this.variant,
     required this.title,
     required this.message,
-    required this.height,
+    this.height,
     required this.onClose,
   });
 
   final ToastVariant variant;
   final String title;
   final String message;
-  final double height;
+  final double? height;
   final VoidCallback onClose;
 
   Color get _accentColor => switch (variant) {
@@ -115,14 +115,14 @@ class BrutalistToast extends StatelessWidget {
     required this.variant,
     required this.title,
     required this.message,
-    required this.height,
+    this.height,
     required this.onClose,
   });
 
   final ToastVariant variant;
   final String title;
   final String message;
-  final double height;
+  final double? height;
   final VoidCallback onClose;
 
   Color get _bgColor => switch (variant) {
@@ -234,14 +234,14 @@ class CardToast extends StatelessWidget {
     required this.variant,
     required this.title,
     required this.message,
-    required this.height,
+    this.height,
     required this.onClose,
   });
 
   final ToastVariant variant;
   final String title;
   final String message;
-  final double height;
+  final double? height;
   final VoidCallback onClose;
 
   Color get _accentColor => switch (variant) {
@@ -268,6 +268,7 @@ class CardToast extends StatelessWidget {
           width: double.maxFinite,
           padding: const EdgeInsets.all(16),
           child: Column(
+            mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
@@ -370,8 +371,7 @@ class HomePage extends StatelessWidget {
                               (toast) => SonnerToast(
                                 variant: ToastVariant.success,
                                 title: 'Success',
-                                message: 'Your changes have been saved.',
-                                height: toast.height,
+                                message: 'Your changes have been saved. loreum ipsum dolor sit amet consectetur adipisicing elit. Quisquam, quos. Lorem ipsum dolor sit amet consectetur adipisicing elit. Quisquam, quos.',
                                 onClose: () => toast.hide(context),
                               ),
                         ).show(context);
@@ -473,7 +473,6 @@ class HomePage extends StatelessWidget {
                     OutlinedButton(
                       onPressed: () {
                         Toast(
-                          height: 300,
                           category: const ToastCategory('card'),
                           builder:
                               (toast) => CardToast(
@@ -481,7 +480,6 @@ class HomePage extends StatelessWidget {
                                 title: 'Card Success (appears top-left)',
                                 message:
                                     'This toast has success category, so it appears in the top-left viewer that filters for successes!',
-                                height: toast.height,
                                 onClose: () => toast.hide(context),
                               ),
                         ).show(context);
