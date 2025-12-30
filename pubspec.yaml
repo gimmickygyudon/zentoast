@@ -13,6 +13,8 @@ dependencies:
 
   motor: ^1.0.1
   oref: ^2.5.1
+  hive_ce: ^2.8.0
+  hive_ce_flutter: ^2.0.0
 
 dev_dependencies:
   flutter_test:
