@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 import 'package:motor/motor.dart';
 import 'package:oref/oref.dart';
 
+import 'package:zentoast/src/logger.dart';
+
 part 'utils.dart';
 
 /// A category for grouping and filtering toasts.
@@ -77,7 +79,10 @@ class Toast {
     required this.builder,
     this.height,
     this.category = ToastCategory.general,
-  });
+    this.tags = const [],
+    this.payload,
+    DateTime? creationTime,
+  }) : creationTime = creationTime ?? DateTime.now();
 
   /// Creates a new toast instance.
   ///
@@ -91,10 +96,18 @@ class Toast {
   ///
   /// [category] specifies the category of this toast. Used for filtering toasts
   /// in [ToastViewer]. Defaults to [ToastCategory.general].
+  ///
+  /// [tags] is a list of strings to categorize or filter the toast for logging
+  /// purposes.
+  ///
+  /// [payload] is an optional map of data to be associated with the toast.
+  /// This data can be logged and searched later.
   factory Toast({
     required Widget Function(Toast data) builder,
     double? height,
     ToastCategory category = ToastCategory.general,
+    List<String> tags = const [],
+    Map<String, dynamic>? payload,
   }) {
     final id = UniqueKey();
     return Toast._(
@@ -102,6 +115,8 @@ class Toast {
       builder: builder,
       height: height,
       category: category,
+      tags: tags,
+      payload: payload,
     );
   }
 
@@ -119,6 +134,15 @@ class Toast {
   /// Used by [ToastViewer] to filter which toasts to display.
   /// Defaults to [ToastCategory.general].
   final ToastCategory category;
+
+  /// Tags associated with this toast.
+  final List<String> tags;
+
+  /// Optional payload data associated with this toast.
+  final Map<String, dynamic>? payload;
+
+  /// The time when this toast was created.
+  final DateTime creationTime;
 
   /// Builder function that creates the toast widget.
   ///
@@ -365,6 +389,7 @@ class ToastProvider extends InheritedWidget {
   /// ToastProvider.of(context).show(toast);
   /// ```
   void show(Toast toast) {
+    ZenToast.instance.log(toast);
     data([...data(), toast]);
   }
 
