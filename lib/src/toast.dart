@@ -944,10 +944,15 @@ class _ToastViewerState extends State<ToastViewer> {
                 ? size.width
                 : (widget.width ?? 400);
 
+        final isBottom = widget.alignment.y > 0;
+        final viewInsets = MediaQuery.of(context).viewInsets;
+        final effectivePadding = toastTheme.viewerPadding +
+            EdgeInsets.only(bottom: isBottom ? viewInsets.bottom : 0);
+
         return Align(
           alignment: widget.alignment,
           child: Padding(
-            padding: toastTheme.viewerPadding,
+            padding: effectivePadding,
             child: Stack(
               clipBehavior: Clip.none,
               children: [
