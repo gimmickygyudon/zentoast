@@ -502,6 +502,13 @@ class ToastViewer extends StatelessWidget {
       alignment.x > 0,
       alignment.x == 0,
     );
+    final viewInsets = MediaQuery.viewInsetsOf(context);
+    final viewerPadding = EdgeInsets.fromLTRB(
+      toastTheme.viewerPadding.left,
+      toastTheme.viewerPadding.top,
+      toastTheme.viewerPadding.right,
+      toastTheme.viewerPadding.bottom + (isBottom ? viewInsets.bottom : 0.0),
+    );
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -510,9 +517,8 @@ class ToastViewer extends StatelessWidget {
             size.width < (thresholdFullWidth ?? 600)
                 ? size.width
                 : (this.width ?? 400);
-        final toastWidth = width - toastTheme.viewerPadding.horizontal;
-        final stackInnerWidth =
-            size.width - toastTheme.viewerPadding.horizontal;
+        final toastWidth = width - viewerPadding.horizontal;
+        final stackInnerWidth = size.width - viewerPadding.horizontal;
 
         return SignalBuilder(
           builder: (context) {
@@ -540,7 +546,7 @@ class ToastViewer extends StatelessWidget {
             return Align(
               alignment: alignment,
               child: Padding(
-                padding: toastTheme.viewerPadding,
+                padding: viewerPadding,
                 child: Stack(
                   clipBehavior: Clip.none,
                   children: [

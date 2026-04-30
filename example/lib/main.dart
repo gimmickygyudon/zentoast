@@ -524,6 +524,47 @@ class HomePage extends StatelessWidget {
                     ),
                   ],
                 ),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 360),
+                  child: TextField(
+                    key: const Key('keyboard-demo-field'),
+                    onChanged: (value) {
+                      if (value.isEmpty) return;
+                      Toast(
+                        category: ToastCategory.general,
+                        builder:
+                            (toast) => SonnerToast(
+                              variant: ToastVariant.info,
+                              title: 'Keyboard demo',
+                              message:
+                                  'This toast should stay above the keyboard.',
+                              height: toast.height,
+                              onClose: () => toast.hide(context),
+                            ),
+                      ).show(context);
+                    },
+                    onTap: () {
+                      Toast(
+                        category: ToastCategory.general,
+                        builder:
+                            (toast) => SonnerToast(
+                              variant: ToastVariant.info,
+                              title: 'Keyboard demo',
+                              message:
+                                  'This toast should stay above the keyboard.',
+                              height: toast.height,
+                              onClose: () => toast.hide(context),
+                            ),
+                      ).show(context);
+                    },
+                    decoration: const InputDecoration(
+                      labelText: 'Keyboard demo',
+                      hintText: 'Tap to open keyboard and show a toast',
+                      border: OutlineInputBorder(),
+                      filled: true,
+                    ),
+                  ),
+                ),
               ],
             ),
           ],
@@ -554,7 +595,7 @@ class MyApp extends StatelessWidget {
                 SafeArea(
                   child: ToastViewer(
                     alignment: watch(context, toastAlignment.call),
-                    delay: Duration(seconds: 2),
+                    delay: Duration(seconds: 4),
                     categories: [
                       ToastCategory.general,
                       ToastCategory.success,

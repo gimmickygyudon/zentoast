@@ -629,4 +629,79 @@ void main() {
       expect(rect.center.dx, closeTo(surfaceWidth / 2, 1.5));
     });
   });
+
+  group('ToastViewer keyboard avoidance', () {
+    /// Default [ToastTheme.kDefault] uses 12 logical px padding on all sides.
+    const padding = 12.0;
+    const keyboardInset = 240.0;
+
+    testWidgets('bottomCenter moves above keyboard inset', (tester) async {
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      const surfaceWidth = 400.0;
+      const surfaceHeight = 700.0;
+      await tester.binding.setSurfaceSize(
+        const Size(surfaceWidth, surfaceHeight),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) {
+              return MediaQuery(
+                data: MediaQuery.of(context).copyWith(
+                  viewInsets: const EdgeInsets.only(bottom: keyboardInset),
+                ),
+                child: ToastProvider.create(
+                  child: Builder(
+                    builder: (context) {
+                      return Scaffold(
+                        body: Stack(
+                          children: [
+                            Center(
+                              child: ElevatedButton(
+                                onPressed: () {
+                                  Toast(
+                                    height: 48,
+                                    builder: (toast) => Container(
+                                      key: const Key('keyboard-toast-surface'),
+                                      width: double.infinity,
+                                      height: 48,
+                                      color: Colors.deepPurple,
+                                    ),
+                                  ).show(context);
+                                },
+                                child: const Text('Show keyboard toast'),
+                              ),
+                            ),
+                            const SafeArea(
+                              child: ToastViewer(
+                                alignment: Alignment.bottomCenter,
+                                delay: null,
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Show keyboard toast'));
+      await tester.pumpAndSettle();
+
+      final rect = tester.getRect(
+        find.byKey(const Key('keyboard-toast-surface')),
+      );
+
+      expect(
+        rect.bottom,
+        closeTo(surfaceHeight - keyboardInset - padding, 1.5),
+      );
+    });
+  });
 }
