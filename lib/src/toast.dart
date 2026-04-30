@@ -20,12 +20,7 @@ part 'utils.dart';
 ///   builder: (toast) => ErrorToast(...),
 /// ).show(context);
 /// ```
-class ToastCategory {
-  /// Creates a custom toast category.
-  ///
-  /// [name] is the identifier for this category.
-  const ToastCategory(this.name);
-
+extension type const ToastCategory(String name) {
   /// General purpose toasts. This is the default category.
   static const general = ToastCategory('general');
 
@@ -37,22 +32,6 @@ class ToastCategory {
 
   /// Error notification toasts.
   static const error = ToastCategory('error');
-
-  /// The identifier for this category.
-  final String name;
-
-  @override
-  bool operator ==(Object other) =>
-      identical(this, other) ||
-      other is ToastCategory &&
-          runtimeType == other.runtimeType &&
-          name == other.name;
-
-  @override
-  int get hashCode => name.hashCode;
-
-  @override
-  String toString() => 'ToastCategory($name)';
 }
 
 /// A toast instance that can be shown or hidden.
@@ -237,8 +216,7 @@ class ToastThemeProvider extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final data =
-        this.data ?? ToastTheme(viewerPadding: EdgeInsets.all(12), gap: 8);
+    final data = this.data ?? ToastTheme.kDefault;
     return Theme(
       data: theme.copyWith(
         extensions: {
@@ -272,7 +250,6 @@ class ToastThemeProvider extends StatelessWidget {
 class ToastProvider extends InheritedWidget {
   const ToastProvider._({
     required this.data,
-    required this.indexToastMap,
     required this.willDeleteToastIndex,
     required this.onDragToastIndex,
     required this.measuredHeights,
@@ -305,18 +282,14 @@ class ToastProvider extends InheritedWidget {
   static Widget create({required Widget child}) {
     return Builder(
       builder: (context) {
-        final data = signal<List<Toast>>(context, []);
-        final indexToastMap = signal<Map<String, int>>(context, {});
-        final willDeleteToastIndex = signal<Set<int>>(context, {});
-        final onDragToastIndex = signal<Set<int>>(context, {});
-        final measuredHeights = signal<Map<String, double>>(context, {});
-
         return ToastProvider._(
-          data: data,
-          indexToastMap: indexToastMap,
-          willDeleteToastIndex: willDeleteToastIndex,
-          onDragToastIndex: onDragToastIndex,
-          measuredHeights: measuredHeights,
+          data: ReactiveList<Toast>.scoped(context, const []),
+          willDeleteToastIndex: ReactiveSet<int>.scoped(context, const <int>{}),
+          onDragToastIndex: ReactiveSet<int>.scoped(context, const <int>{}),
+          measuredHeights: signal<Map<String, double>>(
+            context,
+            <String, double>{},
+          ),
           child: child,
         );
       },
@@ -325,27 +298,21 @@ class ToastProvider extends InheritedWidget {
 
   /// The list of active toasts in the stack.
   ///
-  /// This is a reactive signal that updates when toasts are added or removed.
+  /// This is a reactive list that updates when toasts are added or removed.
   @visibleForTesting
-  final WritableSignal<List<Toast>> data;
-
-  /// Maps toast IDs to their indices in the stack.
-  ///
-  /// Used internally for tracking toast positions during animations.
-  @visibleForTesting
-  final WritableSignal<Map<String, int>> indexToastMap;
+  final ReactiveList<Toast> data;
 
   /// Set of toast indices that are marked for deletion.
   ///
   /// Used internally to track toasts that are animating out.
   @visibleForTesting
-  final WritableSignal<Set<int>> willDeleteToastIndex;
+  final ReactiveSet<int> willDeleteToastIndex;
 
   /// Set of toast indices that are currently being dragged.
   ///
   /// Used internally to pause auto-dismissal during drag gestures.
   @visibleForTesting
-  final WritableSignal<Set<int>> onDragToastIndex;
+  final ReactiveSet<int> onDragToastIndex;
 
   /// Maps toast IDs to their measured heights.
   ///
@@ -365,7 +332,7 @@ class ToastProvider extends InheritedWidget {
   /// ToastProvider.of(context).show(toast);
   /// ```
   void show(Toast toast) {
-    data.set([...data(), toast]);
+    data.add(toast);
   }
 
   /// Removes a toast from the stack with animation.
@@ -377,12 +344,8 @@ class ToastProvider extends InheritedWidget {
   /// ToastProvider.of(context).hide(toast);
   /// ```
   void hide(Toast toast) {
-    final index = data().indexOf(toast);
-    if (index == -1) {
-      return;
-    }
-
-    willDeleteToastIndex.set({...willDeleteToastIndex(), index});
+    final index = data.indexOf(toast);
+    if (index != -1) willDeleteToastIndex.add(index);
   }
 
   @override
@@ -414,21 +377,7 @@ class ToastProvider extends InheritedWidget {
 ///   categories: [ToastCategory.error, ToastCategory.warning],
 /// )
 /// ```
-class ToastViewer extends StatefulWidget {
-  /// Creates a toast viewer widget.
-  ///
-  /// [alignment] determines where on the screen the toasts appear.
-  /// Defaults to [Alignment.topRight].
-  ///
-  /// [delay] is the duration before a toast automatically dismisses.
-  /// Defaults to 2 seconds.
-  ///
-  /// [visibleCount] is the maximum number of toasts to show when not hovered.
-  /// When hovered, all toasts are visible. Defaults to 3.
-  ///
-  /// [categories] filters which toast categories to display. If null or empty,
-  /// all toasts are shown. If provided, only toasts matching one of the
-  /// specified categories will be displayed.
+class ToastViewer extends StatelessWidget {
   const ToastViewer({
     super.key,
     this.alignment = Alignment.topRight,
@@ -439,59 +388,382 @@ class ToastViewer extends StatefulWidget {
     this.thresholdFullWidth,
   });
 
-  /// Duration before a toast automatically dismisses.
-  ///
-  /// Auto-dismissal is paused when:
-  /// - The user hovers over the toast stack
-  /// - The user taps a toast
-  /// - The user is dragging a toast
-  /// If null, auto-dismissal is disabled.
   final Duration? delay;
-
-  /// Alignment of the toast stack on the screen.
-  ///
-  /// Common values:
-  /// - [Alignment.topRight] - Top right corner (default)
-  /// - [Alignment.topLeft] - Top left corner
-  /// - [Alignment.bottomRight] - Bottom right corner
-  /// - [Alignment.bottomLeft] - Bottom left corner
-  /// - [Alignment.topCenter] - Top center
-  /// - [Alignment.bottomCenter] - Bottom center
   final Alignment alignment;
-
-  /// Maximum number of toasts visible when not hovered.
-  ///
-  /// When the user hovers over the toast stack, all toasts become visible.
-  /// When not hovered, only the most recent [visibleCount] toasts are shown.
-  /// Older toasts are hidden with opacity animations.
   final int visibleCount;
-
-  /// Categories of toasts to display in this viewer.
-  ///
-  /// If null or empty, all toasts are shown regardless of category.
-  /// If provided, only toasts with a category matching one of the specified
-  /// categories will be displayed.
-  ///
-  /// Example:
-  /// ```dart
-  /// // Show only error and warning toasts
-  /// ToastViewer(
-  ///   categories: [ToastCategory.error, ToastCategory.warning],
-  /// )
-  /// ```
   final List<ToastCategory>? categories;
-
-  /// Width of the toast.
   final double? width;
-
-  /// Threshold for full width.
   final double? thresholdFullWidth;
 
+  List<int> _filterToastIndexes(List<Toast> allToasts) {
+    final categories = this.categories;
+    if (categories == null || categories.isEmpty) {
+      return List<int>.generate(allToasts.length, (i) => i);
+    }
+
+    return [
+      for (var i = 0; i < allToasts.length; i++)
+        if (categories.contains(allToasts[i].category)) i,
+    ];
+  }
+
+  double _getEffectiveHeight(Toast toast, ToastProvider provider) {
+    return toast.height ?? provider.measuredHeights()[toast.id] ?? 0.0;
+  }
+
   @override
-  State<ToastViewer> createState() => _ToastViewerState();
+  Widget build(BuildContext context) {
+    final toastProvider = ToastProvider.of(context);
+    final isHovered = signal(context, false);
+    final paused = signal(context, false);
+    final timers = useMemoized(context, _ToastViewerTimers.new);
+    onUnmounted(context, timers.dispose);
+
+    void setHoverDebounced(bool value, {Duration? delay}) {
+      timers.hoverDebounce?.cancel();
+      if (untrack(paused.call)) return;
+      timers.hoverDebounce = Timer(
+        delay ?? const Duration(milliseconds: 200),
+        () {
+          if (!untrack(paused.call)) isHovered.set(value);
+        },
+      );
+    }
+
+    void resetCleanUpDelete() {
+      timers.cleanUpDelete?.cancel();
+    }
+
+    void resetPeriodicDelete() {
+      timers.periodicDelete?.cancel();
+    }
+
+    effect(context, () {
+      onEffectCleanup(resetCleanUpDelete);
+      onEffectDispose(resetCleanUpDelete);
+      toastProvider.data.length;
+      toastProvider.willDeleteToastIndex.length;
+
+      if (toastProvider.willDeleteToastIndex.isEmpty ||
+          toastProvider.willDeleteToastIndex.length !=
+              toastProvider.data.length) {
+        return;
+      }
+
+      timers.cleanUpDelete = Timer(
+        const Duration(milliseconds: 250),
+        () => batch(() {
+          final removedToastIds =
+              toastProvider.data.map((toast) => toast.id).toSet();
+          final currentHeights = toastProvider.measuredHeights();
+          toastProvider.measuredHeights.set({
+            for (final entry in currentHeights.entries)
+              if (!removedToastIds.contains(entry.key)) entry.key: entry.value,
+          });
+          toastProvider.data.clear();
+          toastProvider.willDeleteToastIndex.clear();
+        }),
+      );
+    });
+    effect(context, () {
+      onEffectCleanup(resetPeriodicDelete);
+      onEffectDispose(resetPeriodicDelete);
+      toastProvider.willDeleteToastIndex.length;
+      toastProvider.data.length;
+      toastProvider.onDragToastIndex.length;
+      if (toastProvider.onDragToastIndex.isNotEmpty || paused()) return;
+      if (delay == null) return;
+
+      timers.periodicDelete = Timer(delay!, () {
+        final allToasts = untrack(() => toastProvider.data);
+        if (allToasts.isEmpty) return;
+
+        final masterIndexes = _filterToastIndexes(allToasts);
+        if (masterIndexes.isEmpty) return;
+
+        final willDeleteToastIndex = untrack(
+          () => toastProvider.willDeleteToastIndex,
+        );
+        for (final masterIndex in masterIndexes) {
+          if (!willDeleteToastIndex.contains(masterIndex)) {
+            toastProvider.hide(allToasts[masterIndex]);
+            break;
+          }
+        }
+      });
+    });
+
+    final toastTheme =
+        Theme.of(context).extension<ToastTheme>() ?? ToastTheme.kDefault;
+    final (isTop, isBottom, isLeft, isRight, isCenterX) = (
+      alignment.y < 0,
+      alignment.y > 0,
+      alignment.x < 0,
+      alignment.x > 0,
+      alignment.x == 0,
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final size = constraints.biggest;
+        final width =
+            size.width < (thresholdFullWidth ?? 600)
+                ? size.width
+                : (this.width ?? 400);
+        final toastWidth = width - toastTheme.viewerPadding.horizontal;
+        final stackInnerWidth =
+            size.width - toastTheme.viewerPadding.horizontal;
+
+        return SignalBuilder(
+          builder: (context) {
+            final allToasts = toastProvider.data;
+            toastProvider.measuredHeights();
+            final masterIndexes = _filterToastIndexes(allToasts);
+            final willDeleteToastIndex = toastProvider.willDeleteToastIndex;
+            final hovered = isHovered() || paused();
+            final gap = toastTheme.gap;
+
+            final positions = List.filled(masterIndexes.length, (0, 0.0));
+            var visualIndex = 0;
+            var expandedOffset = 0.0;
+            for (var i = masterIndexes.length - 1; i >= 0; i--) {
+              final masterIndex = masterIndexes[i];
+              positions[i] = (visualIndex, expandedOffset);
+              if (!willDeleteToastIndex.contains(masterIndex)) {
+                expandedOffset +=
+                    _getEffectiveHeight(allToasts[masterIndex], toastProvider) +
+                    gap;
+                visualIndex++;
+              }
+            }
+
+            return Align(
+              alignment: alignment,
+              child: Padding(
+                padding: toastTheme.viewerPadding,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    for (final (filteredIndex, masterIndex)
+                        in masterIndexes.indexed)
+                      SignalBuilder(
+                        key: ValueKey(allToasts[masterIndex].id),
+                        builder: (context) {
+                          final toast = allToasts[masterIndex];
+                          final effectiveToastHeight = _getEffectiveHeight(
+                            toast,
+                            toastProvider,
+                          );
+                          final (positionedIndex, expandedHeight) =
+                              positions[filteredIndex];
+                          final baseHeight =
+                              hovered ? expandedHeight : gap * positionedIndex;
+                          final baseScale =
+                              hovered ? 1.0 : 1.0 - 0.03 * positionedIndex;
+                          final baseOpacity =
+                              positionedIndex >= visibleCount ? 0.0 : 1.0;
+                          final isMarkDeleted = willDeleteToastIndex.contains(
+                            masterIndex,
+                          );
+
+                          final firstAppear = signal(context, true);
+                          effect(context, () {
+                            if (!firstAppear()) return;
+                            final timer = Timer(
+                              Durations.medium2,
+                              () => firstAppear.set(false),
+                            );
+                            onEffectDispose(timer.cancel);
+                          });
+
+                          final manualDragPosition = signal(context, 0.0);
+
+                          void endDrag({
+                            DragEndDetails? details,
+                            bool reset = false,
+                          }) {
+                            toastProvider.onDragToastIndex.remove(masterIndex);
+                            final v = details?.primaryVelocity;
+                            if (v == null) {
+                              if (reset) manualDragPosition.set(0.0);
+                              return;
+                            }
+
+                            if ((alignment.y > 0 && v > 50) ||
+                                (alignment.y < 0 && v < 50)) {
+                              toastProvider.hide(toast);
+                            } else {
+                              manualDragPosition.set(0.0);
+                            }
+                          }
+
+                          final isFirstAppear = firstAppear();
+                          final transformY =
+                              isFirstAppear
+                                  ? -34.0
+                                  : isMarkDeleted
+                                  ? -(effectiveToastHeight + gap * 2) +
+                                      baseHeight
+                                  : baseHeight;
+                          final scale = isFirstAppear ? 0.97 : baseScale;
+                          final opacity =
+                              (isMarkDeleted || isFirstAppear)
+                                  ? 0.0
+                                  : baseOpacity;
+                          final dragPosition = manualDragPosition();
+
+                          final appearOffsetMotion =
+                              isFirstAppear
+                                  ? const CurvedMotion(
+                                    Durations.medium1,
+                                    Curves.easeOutExpo,
+                                  )
+                                  : const Motion.snappySpring(
+                                    duration: Duration(milliseconds: 500),
+                                  );
+                          final appearScaleMotion =
+                              isFirstAppear
+                                  ? (const Motion.snappySpring()).segment(
+                                    length: 0.1,
+                                  )
+                                  : const Motion.snappySpring(
+                                    duration: Duration(milliseconds: 500),
+                                  );
+                          final appearOpacityMotion =
+                              isFirstAppear
+                                  ? const Motion.linear(Durations.medium1)
+                                  : const Motion.snappySpring();
+
+                          return ((
+                            Offset transform,
+                            double scale,
+                            double opacity,
+                          ) {
+                            final clampedOpacity =
+                                opacity.clamp(0, 1).toDouble();
+
+                            return Positioned(
+                              top: isTop ? transform.dy : null,
+                              bottom: isBottom ? transform.dy : null,
+                              left:
+                                  isCenterX
+                                      ? (stackInnerWidth - toastWidth) / 2 +
+                                          transform.dx
+                                      : (isLeft ? transform.dx : null),
+                              right: isRight ? transform.dx : null,
+                              width: toastWidth,
+                              child: IgnorePointer(
+                                ignoring: clampedOpacity == 0,
+                                child: RepaintBoundary(
+                                  key: ValueKey(toast.id),
+                                  child: Transform.scale(
+                                    scale: scale,
+                                    child: Opacity(
+                                      opacity: clampedOpacity,
+                                      child: MouseRegion(
+                                        onEnter: (_) => setHoverDebounced(true),
+                                        onExit: (_) => setHoverDebounced(false),
+                                        child: ((
+                                          double userDragPosition,
+                                          double opacity,
+                                        ) {
+                                          return Transform.translate(
+                                            offset: Offset(0, userDragPosition),
+                                            child: Opacity(
+                                              opacity:
+                                                  opacity
+                                                      .clamp(0, 1)
+                                                      .toDouble(),
+                                              child: GestureDetector(
+                                                onTap: () {
+                                                  if (!isHovered()) {
+                                                    paused.set(!paused());
+                                                  }
+                                                },
+                                                onVerticalDragStart: (_) {
+                                                  manualDragPosition.set(0.0);
+                                                  toastProvider.onDragToastIndex
+                                                      .add(masterIndex);
+                                                },
+                                                onVerticalDragUpdate:
+                                                    (details) =>
+                                                        manualDragPosition.set(
+                                                          manualDragPosition() +
+                                                              details.delta.dy,
+                                                        ),
+                                                onVerticalDragCancel:
+                                                    () => endDrag(reset: true),
+                                                onVerticalDragEnd:
+                                                    (details) => endDrag(
+                                                      details: details,
+                                                    ),
+                                                child: LayoutBuilder(
+                                                  builder: (
+                                                    context,
+                                                    constraints,
+                                                  ) {
+                                                    return _DynamicHeightToast(
+                                                      toast: toast,
+                                                      toastProvider:
+                                                          toastProvider,
+                                                      toastTheme: toastTheme,
+                                                      alignment: alignment,
+                                                      getEffectiveHeight:
+                                                          (toast) =>
+                                                              _getEffectiveHeight(
+                                                                toast,
+                                                                toastProvider,
+                                                              ),
+                                                      width:
+                                                          constraints.maxWidth,
+                                                    );
+                                                  },
+                                                ),
+                                              ),
+                                            ),
+                                          );
+                                        }).motion(
+                                          MotionArgument.single(
+                                            dragPosition,
+                                            toastProvider.onDragToastIndex
+                                                    .contains(masterIndex)
+                                                ? MotionPresets.instant
+                                                : const Motion.snappySpring(),
+                                          ),
+                                          MotionArgument.single(
+                                            dragPosition * alignment.y.sign > 20
+                                                ? 0.0
+                                                : 1.0,
+                                            const Motion.snappySpring(),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            );
+                          }).motion(
+                            MotionArgument.offset(
+                              Offset(0.0, transformY),
+                              appearOffsetMotion,
+                            ),
+                            MotionArgument.single(scale, appearScaleMotion),
+                            MotionArgument.single(opacity, appearOpacityMotion),
+                          );
+                        },
+                      ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
 }
 
-/// A widget that measures its child and updates the toast height dynamically.
 class _DynamicHeightToast extends StatefulWidget {
   const _DynamicHeightToast({
     required this.toast,
@@ -506,7 +778,7 @@ class _DynamicHeightToast extends StatefulWidget {
   final ToastProvider toastProvider;
   final ToastTheme toastTheme;
   final Alignment alignment;
-  final double Function(Toast, ToastProvider) getEffectiveHeight;
+  final double Function(Toast toast) getEffectiveHeight;
   final double width;
 
   @override
@@ -519,55 +791,50 @@ class _DynamicHeightToastState extends State<_DynamicHeightToast> {
   @override
   void initState() {
     super.initState();
-    // Measure after the first frame
     WidgetsBinding.instance.addPostFrameCallback((_) => _measureChild());
   }
 
   @override
-  void didUpdateWidget(_DynamicHeightToast oldWidget) {
+  void didUpdateWidget(covariant _DynamicHeightToast oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // Re-measure if the toast changed or if we need to re-measure
     if (oldWidget.toast.id != widget.toast.id ||
         (widget.toast.height == null &&
-         !widget.toastProvider.measuredHeights().containsKey(widget.toast.id))) {
+            !widget.toastProvider.measuredHeights().containsKey(
+              widget.toast.id,
+            ))) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _measureChild());
     }
   }
 
   void _measureChild() {
-    if (widget.toast.height != null) return;
+    if (!mounted || widget.toast.height != null) return;
 
-    // Use a small delay to ensure layout is complete
     Future.microtask(() {
       if (!mounted) return;
 
       final renderObject = _measureKey.currentContext?.findRenderObject();
-      if (renderObject != null && renderObject is RenderBox) {
-        // Try to get intrinsic height first, fall back to size.height
-        double measuredHeight;
-        try {
-          // Get the intrinsic height if available (works better with Expanded)
-          measuredHeight = renderObject.getMaxIntrinsicHeight(widget.width);
-          // If intrinsic height is infinite or unreasonable, use actual size
-          if (measuredHeight == double.infinity || measuredHeight > 100000) {
-            measuredHeight = renderObject.size.height;
-          }
-        } catch (e) {
-          // Fall back to size if intrinsic height fails
+      if (renderObject is! RenderBox) return;
+
+      double measuredHeight;
+      try {
+        measuredHeight = renderObject.getMaxIntrinsicHeight(widget.width);
+        if (measuredHeight == double.infinity || measuredHeight > 100000) {
           measuredHeight = renderObject.size.height;
         }
+      } catch (_) {
+        measuredHeight = renderObject.size.height;
+      }
 
-        if (measuredHeight > 0 && measuredHeight < 100000) {
-          final currentHeights = widget.toastProvider.measuredHeights();
-          final existingHeight = currentHeights[widget.toast.id];
-          // Update if height changed or if we don't have a measurement yet
-          if (existingHeight == null || (existingHeight - measuredHeight).abs() > 0.1) {
-            widget.toastProvider.measuredHeights.set({
-              ...currentHeights,
-              widget.toast.id: measuredHeight,
-            });
-          }
-        }
+      if (measuredHeight <= 0 || measuredHeight >= 100000) return;
+
+      final currentHeights = widget.toastProvider.measuredHeights();
+      final existingHeight = currentHeights[widget.toast.id];
+      if (existingHeight == null ||
+          (existingHeight - measuredHeight).abs() > 0.1) {
+        widget.toastProvider.measuredHeights.set({
+          ...currentHeights,
+          widget.toast.id: measuredHeight,
+        });
       }
     });
   }
@@ -576,25 +843,16 @@ class _DynamicHeightToastState extends State<_DynamicHeightToast> {
   Widget build(BuildContext context) {
     return SignalBuilder(
       builder: (context) {
-        // Watch the measuredHeights signal to rebuild when height is measured
         final measuredHeights = widget.toastProvider.measuredHeights();
-        final effectiveHeight = widget.getEffectiveHeight(
-          widget.toast,
-          widget.toastProvider,
-        );
-
-        // If height is null and we haven't measured yet, render without height constraint to measure
-        final needsMeasurement = widget.toast.height == null &&
-                                 !measuredHeights.containsKey(widget.toast.id);
+        final needsMeasurement =
+            widget.toast.height == null &&
+            !measuredHeights.containsKey(widget.toast.id);
 
         if (needsMeasurement) {
-          // Phase 1: Render with bounded height constraint for measurement
-          // Use LayoutBuilder to get screen height for a reasonable max constraint
           return SizedBox(
             width: widget.width,
             child: LayoutBuilder(
               builder: (context, constraints) {
-                // Use screen height or a large but reasonable value
                 final maxHeight = MediaQuery.of(context).size.height;
                 return ConstrainedBox(
                   constraints: BoxConstraints(
@@ -611,9 +869,9 @@ class _DynamicHeightToastState extends State<_DynamicHeightToast> {
           );
         }
 
-        // Phase 2: Use measured/effective height for layout
         return SizedBox(
-          height: effectiveHeight + widget.toastTheme.gap,
+          height:
+              widget.getEffectiveHeight(widget.toast) + widget.toastTheme.gap,
           child: ColoredBox(
             color: Colors.transparent,
             child: Align(
@@ -630,446 +888,14 @@ class _DynamicHeightToastState extends State<_DynamicHeightToast> {
   }
 }
 
-class _ToastViewerState extends State<ToastViewer> {
-  final isHovered = signal(null, false);
-  final paused = signal(null, false);
-  late final filteredWillDeleteToastIndex = computed<Set<int>>(context, (_) {
-    final toastProvider = ToastProvider.of(context);
-    final allToasts = toastProvider.data();
-    final willDeleteToastIndex = toastProvider.willDeleteToastIndex();
-    return {
-      for (final index in willDeleteToastIndex)
-        if (isBelongToCategories(allToasts[index])) index,
-    };
-  });
+class _ToastViewerTimers {
+  Timer? cleanUpDelete;
+  Timer? hoverDebounce;
+  Timer? periodicDelete;
 
-  Effect? _wipeToastEffect;
-  Effect? _periodicDeleteToastEffect;
-
-  Timer? _cleanUpDeleteTimer;
-  Timer? _hoverDebounceTimer;
-  Timer? _periodicDeleteToastTimer;
-
-  /// Helper method to filter toasts by category and create index mapping
-  /// Returns a record with (filteredToasts, filteredToMasterIndexMap)
-  ({List<Toast> toasts, Map<int, int> filteredToMasterIndex})
-  _filterToastsByCategory(List<Toast> allToasts) {
-    if (widget.categories == null || widget.categories!.isEmpty) {
-      // No filtering - return all toasts with identity mapping
-      return (
-        toasts: allToasts,
-        filteredToMasterIndex: {
-          for (var i in List.generate(allToasts.length, (i) => i)) i: i,
-        },
-      );
-    } else {
-      // Filter toasts by category
-      final filteredToasts = <Toast>[];
-      final indexMap = <int, int>{};
-
-      for (var masterIndex = 0; masterIndex < allToasts.length; masterIndex++) {
-        final toast = allToasts[masterIndex];
-        if (widget.categories!.contains(toast.category)) {
-          indexMap[filteredToasts.length] = masterIndex;
-          filteredToasts.add(toast);
-        }
-      }
-
-      return (toasts: filteredToasts, filteredToMasterIndex: indexMap);
-    }
-  }
-
-  void _setHoverDebounced(bool value, {Duration? delay}) {
-    _hoverDebounceTimer?.cancel();
-    if (untrack(paused.call)) return;
-    _hoverDebounceTimer = Timer(delay ?? const Duration(milliseconds: 200), () {
-      if (!untrack(paused.call)) isHovered.set(value);
-    });
-  }
-
-  /// Gets the effective height for a toast.
-  ///
-  /// Returns the toast's height if provided, otherwise returns the measured
-  /// height from the provider, or 0 if not yet measured.
-  double _getEffectiveHeight(Toast toast, ToastProvider provider) {
-    if (toast.height != null) {
-      return toast.height!;
-    }
-    return provider.measuredHeights()[toast.id] ?? 0.0;
-  }
-
-  MotionFunction3Builder<Offset, double, double> _buildToastCard(
-    BuildContext context,
-    Toast toast,
-    int index,
-    double width,
-  ) {
-    final toastTheme =
-        Theme.of(context).extension<ToastTheme>() ?? ToastTheme.kDefault;
-
-    return (Offset transform, double scale, double opacity) => Positioned(
-      bottom: switch (widget.alignment) {
-        Alignment.bottomLeft || Alignment.bottomRight => transform.dy,
-        _ => null,
-      },
-      left: switch (widget.alignment) {
-        Alignment.bottomLeft || Alignment.topLeft => transform.dx,
-        _ => null,
-      },
-      top: switch (widget.alignment) {
-        Alignment.topLeft || Alignment.topRight => transform.dy,
-        _ => null,
-      },
-      right: switch (widget.alignment) {
-        Alignment.bottomRight || Alignment.topRight => transform.dx,
-        _ => null,
-      },
-      width: width - toastTheme.viewerPadding.horizontal,
-      child: IgnorePointer(
-        ignoring: opacity.clamp(0, 1) == 0,
-        child: RepaintBoundary(
-          key: ValueKey(toast.id),
-          child: Transform.scale(
-            scale: scale,
-            child: Opacity(
-              opacity: opacity.clamp(0, 1),
-              child: MouseRegion(
-                onEnter: (event) => _setHoverDebounced(true),
-                onExit: (event) => _setHoverDebounced(false),
-                child: Builder(
-                  builder: (context) {
-                    final toastProvider = ToastProvider.of(context);
-
-                    final globalPosition = signal(context, Offset.zero);
-                    final manualDragPosition = signal(context, 0.0);
-                    final onDrag = signal(context, false);
-
-                    return (double userDragPosition, double opacity) {
-                      return Transform.translate(
-                        offset: Offset(0, userDragPosition),
-                        child: Opacity(
-                          opacity: opacity.clamp(0, 1),
-                          child: GestureDetector(
-                            onTap: () {
-                              if (isHovered() == false) {
-                                paused.set(!paused());
-                              }
-                            },
-                            onVerticalDragStart: (details) {
-                              manualDragPosition.set(0.0);
-                              globalPosition.set(details.globalPosition);
-                              onDrag.set(true);
-                              toastProvider.onDragToastIndex.set({
-                                ...toastProvider.onDragToastIndex(),
-                                index,
-                              });
-                            },
-                            onVerticalDragCancel: () {
-                              manualDragPosition.set(0.0);
-                              globalPosition.set(Offset.zero);
-                              onDrag.set(false);
-                              toastProvider.onDragToastIndex.set(
-                                {...toastProvider.onDragToastIndex()}
-                                  ..remove(index),
-                              );
-                            },
-                            onVerticalDragEnd: (details) {
-                              globalPosition.set(Offset.zero);
-                              onDrag.set(false);
-                              toastProvider.onDragToastIndex.set(
-                                {...toastProvider.onDragToastIndex()}
-                                  ..remove(index),
-                              );
-
-                              if (details.primaryVelocity case final v?) {
-                                if ((widget.alignment.y > 0 && v > 50) ||
-                                    (widget.alignment.y < 0 && v < 50)) {
-                                  toastProvider.hide(toast);
-                                } else {
-                                  manualDragPosition.set(0.0);
-                                }
-                              }
-                            },
-                            onVerticalDragUpdate: (details) {
-                              final delta =
-                                  details.globalPosition - globalPosition();
-                              manualDragPosition.set(delta.dy);
-                            },
-                            child: LayoutBuilder(
-                              builder: (context, constraints) {
-                                return _DynamicHeightToast(
-                                  toast: toast,
-                                  toastProvider: toastProvider,
-                                  toastTheme: toastTheme,
-                                  alignment: widget.alignment,
-                                  getEffectiveHeight: _getEffectiveHeight,
-                                  width: constraints.maxWidth,
-                                );
-                              },
-                            ),
-                          ),
-                        ),
-                      );
-                    }.motion(
-                      MotionArgument.single(
-                        manualDragPosition(),
-                        switch (onDrag()) {
-                          false => const Motion.snappySpring(),
-                          true => MotionPresets.instant,
-                        },
-                      ),
-                      MotionArgument.single(switch (manualDragPosition()) {
-                        > 20 when widget.alignment.y > 0 => 0.0,
-                        < -20 when widget.alignment.y < 0 => 0.0,
-                        _ => 1.0,
-                      }, const Motion.snappySpring()),
-                    );
-                  },
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  @override
   void dispose() {
-    _wipeToastEffect?.call();
-    _periodicDeleteToastEffect?.call();
-    super.dispose();
-  }
-
-  bool isBelongToCategories(Toast toast) {
-    if (widget.categories == null || widget.categories!.isEmpty) return true;
-    return widget.categories!.contains(toast.category);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final toastProvider = ToastProvider.of(context);
-
-    _wipeToastEffect ??= effect(context, () {
-      onEffectCleanup(() => _cleanUpDeleteTimer?.cancel());
-      onEffectDispose(() => _cleanUpDeleteTimer?.cancel());
-      final deletedIndexes = toastProvider.willDeleteToastIndex();
-      final toasts = toastProvider.data();
-
-      if (deletedIndexes.length == toasts.length && deletedIndexes.isNotEmpty) {
-        _cleanUpDeleteTimer?.cancel();
-        _cleanUpDeleteTimer = null;
-        _cleanUpDeleteTimer = Timer(
-          const Duration(milliseconds: 250),
-          () => batch(() {
-            // Clean up measured heights for removed toasts
-            final removedToastIds = toasts.map((t) => t.id).toSet();
-            final currentHeights = toastProvider.measuredHeights();
-            final cleanedHeights = Map<String, double>.fromEntries(
-              currentHeights.entries.where(
-                (entry) => !removedToastIds.contains(entry.key),
-              ),
-            );
-            toastProvider.measuredHeights.set(cleanedHeights);
-
-            toastProvider.data.set([]);
-            toastProvider.willDeleteToastIndex.set({});
-          }),
-        );
-      }
-    });
-    _periodicDeleteToastEffect ??= effect(context, () {
-      onEffectCleanup(() => _periodicDeleteToastTimer?.cancel());
-      onEffectDispose(() => _periodicDeleteToastTimer?.cancel());
-
-      /// Retrigger effect when willDeleteToastIndex changes
-      final _ = filteredWillDeleteToastIndex();
-      final _ = toastProvider.data();
-      final dragged = toastProvider.onDragToastIndex().isNotEmpty;
-      final paused = this.paused();
-      if (dragged || paused) return;
-      if (widget.delay == null) return;
-
-      _periodicDeleteToastTimer = Timer(widget.delay!, () {
-        final allToasts = untrack(toastProvider.data.call);
-        final willDeleteToastIndex = untrack(filteredWillDeleteToastIndex.call);
-        if (allToasts.isEmpty) return;
-
-        // Use helper to filter toasts
-        final filtered = _filterToastsByCategory(allToasts);
-        if (filtered.toasts.isEmpty) return;
-
-        // Find the first visible toast that's not marked for deletion
-        for (final entry in filtered.filteredToMasterIndex.entries) {
-          final masterIndex = entry.value;
-          if (!willDeleteToastIndex.contains(masterIndex)) {
-            toastProvider.hide(allToasts[masterIndex]);
-            break;
-          }
-        }
-      });
-    });
-
-    final theme = Theme.of(context);
-    final toastTheme = theme.extension<ToastTheme>() ?? ToastTheme.kDefault;
-
-    final allToasts = watch(context, toastProvider.data.call);
-
-    // Use helper to filter toasts by category
-    final filtered = _filterToastsByCategory(allToasts);
-    final toasts = filtered.toasts;
-    final filteredToMasterIndex = filtered.filteredToMasterIndex;
-
-    int calculatePositionedIndex(int filteredIndex, int masterIndex) {
-      final deletedIndexes = filteredWillDeleteToastIndex();
-      int deletedIndexesGreaterThanMasterIndexCount = 0;
-      for (final masterDeletedIndex in deletedIndexes) {
-        if (masterDeletedIndex > masterIndex) {
-          deletedIndexesGreaterThanMasterIndexCount++;
-        }
-      }
-
-      return toasts.length -
-          filteredIndex -
-          deletedIndexesGreaterThanMasterIndexCount -
-          1;
-    }
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final size = constraints.biggest;
-
-        final width =
-            size.width < (widget.thresholdFullWidth ?? 600)
-                ? size.width
-                : (widget.width ?? 400);
-
-        return Align(
-          alignment: widget.alignment,
-          child: Padding(
-            padding: toastTheme.viewerPadding,
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                for (final (filteredIndex, toast) in toasts.indexed)
-                  SignalBuilder(
-                    builder: (context) {
-                      final masterIndex = filteredToMasterIndex[filteredIndex]!;
-                      final positionedIndex = calculatePositionedIndex(
-                        filteredIndex,
-                        masterIndex,
-                      );
-                      final indexToast = writableComputed<int>(
-                        context,
-                        get:
-                            (old) =>
-                                toastProvider.indexToastMap()[toast.id] ?? -1,
-                        set:
-                            (value) => toastProvider.indexToastMap.set({
-                              ...toastProvider.indexToastMap(),
-                              toast.id: value,
-                            }),
-                      );
-                      effect(context, () async {
-                        if (indexToast() == -1) {
-                          await Future.delayed(Durations.medium2);
-                          indexToast.set(masterIndex);
-                        }
-                      });
-
-                      final isMarkDeleted = filteredWillDeleteToastIndex()
-                          .contains(masterIndex);
-                      final isFirstAppear = indexToast() == -1;
-                      final hovered = isHovered() || paused();
-                      final gap = toastTheme.gap;
-
-                      double calculateHeight() {
-                        double height = 0;
-                        List<Toast> visualToasts = [];
-                        for (var i = toasts.length - 1; i >= 0; i--) {
-                          final masterIndexForI = filteredToMasterIndex[i]!;
-                          if (filteredWillDeleteToastIndex() //
-                              .contains(masterIndexForI)) {
-                            continue;
-                          }
-                          visualToasts.add(toasts[i]);
-                        }
-
-                        for (var i = 0; i < positionedIndex; i++) {
-                          final effectiveHeight = _getEffectiveHeight(
-                            visualToasts[i],
-                            toastProvider,
-                          );
-                          height +=
-                              hovered ? effectiveHeight + gap : gap;
-                        }
-                        return height;
-                      }
-
-                      final effectiveToastHeight = _getEffectiveHeight(
-                        toast,
-                        toastProvider,
-                      );
-
-                      final transformY = switch (hovered) {
-                        _ when isFirstAppear => -34.0,
-                        _ when isMarkDeleted =>
-                          -(effectiveToastHeight + toastTheme.gap * 2) +
-                              calculateHeight(),
-                        _ => calculateHeight(),
-                      };
-
-                      final scale = switch (hovered) {
-                        _ when isFirstAppear => 0.97,
-                        true => 1.0,
-                        false => 1.0 - 0.03 * positionedIndex,
-                      };
-                      final opacity = switch (hovered) {
-                        _ when isMarkDeleted => 0.0,
-                        _ when isFirstAppear => 0.0,
-                        _ when positionedIndex >= widget.visibleCount => 0.0,
-                        true => 1.0,
-                        false => 1.0,
-                      };
-
-                      return _buildToastCard(
-                        context,
-                        toast,
-                        masterIndex,
-                        width,
-                      ).motion(
-                        MotionArgument.offset(
-                          Offset(0.0, transformY),
-                          switch (isFirstAppear) {
-                            true => const CurvedMotion(
-                              Durations.medium1,
-                              Curves.easeOutExpo,
-                            ),
-                            false => const Motion.snappySpring(
-                              duration: Duration(milliseconds: 500),
-                            ),
-                          },
-                        ),
-                        MotionArgument.single(scale, switch (isFirstAppear) {
-                          true => (const Motion.snappySpring()).segment(
-                            length: 0.1,
-                          ),
-                          false => const Motion.snappySpring(
-                            duration: Duration(milliseconds: 500),
-                          ),
-                        }),
-                        MotionArgument.single(opacity, switch (isFirstAppear) {
-                          true => (const Motion.linear(Durations.medium1)),
-                          false => const Motion.snappySpring(),
-                        }),
-                      );
-                    },
-                  ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
+    cleanUpDelete?.cancel();
+    hoverDebounce?.cancel();
+    periodicDelete?.cancel();
   }
 }
