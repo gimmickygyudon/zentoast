@@ -10,6 +10,7 @@ library;
 export 'src/toast.dart'
     show
         Toast,
+        ToastAction,
         ToastCategory,
         ToastProvider,
         ToastTheme,

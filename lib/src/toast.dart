@@ -34,6 +34,20 @@ extension type const ToastCategory(String name) {
   static const error = ToastCategory('error');
 }
 
+/// An action that a toast builder can present using its own button widget.
+///
+/// Invoking [onPressed] does not automatically dismiss the toast. The caller
+/// controls both the action's behavior and whether to hide the toast.
+class ToastAction {
+  const ToastAction({required this.label, required this.onPressed});
+
+  /// The text to display on the action button.
+  final String label;
+
+  /// Called when the user activates the action.
+  final VoidCallback onPressed;
+}
+
 /// A toast instance that can be shown or hidden.
 ///
 /// Toasts are headless widgets - you provide the UI via the [builder] function.
@@ -54,6 +68,7 @@ class Toast {
   Toast._({
     required this.id,
     required this.builder,
+    required this.actions,
     this.height,
     this.category = ToastCategory.general,
   });
@@ -70,15 +85,20 @@ class Toast {
   ///
   /// [category] specifies the category of this toast. Used for filtering toasts
   /// in [ToastViewer]. Defaults to [ToastCategory.general].
+  ///
+  /// [actions] are available to the builder; they are not rendered or invoked
+  /// automatically. The list is copied when the toast is created.
   factory Toast({
     required Widget Function(Toast data) builder,
     double? height,
     ToastCategory category = ToastCategory.general,
+    List<ToastAction> actions = const [],
   }) {
     final id = UniqueKey();
     return Toast._(
       id: '${id.hashCode}',
       builder: builder,
+      actions: List.unmodifiable(actions),
       height: height,
       category: category,
     );
@@ -98,6 +118,11 @@ class Toast {
   /// Used by [ToastViewer] to filter which toasts to display.
   /// Defaults to [ToastCategory.general].
   final ToastCategory category;
+
+  /// Actions made available to [builder] in the order supplied.
+  ///
+  /// This list is immutable; the builder decides how to render the actions.
+  final List<ToastAction> actions;
 
   /// Builder function that creates the toast widget.
   ///
@@ -572,15 +597,6 @@ class ToastViewer extends StatelessWidget {
                             masterIndex,
                           );
 
-                          final firstAppear = signal(context, true);
-                          effect(context, () {
-                            if (!firstAppear()) return;
-                            final timer = Timer(
-                              Durations.medium2,
-                              () => firstAppear.set(false),
-                            );
-                            onEffectDispose(timer.cancel);
-                          });
 
                           final manualDragPosition = signal(context, 0.0);
 
@@ -603,42 +619,14 @@ class ToastViewer extends StatelessWidget {
                             }
                           }
 
-                          final isFirstAppear = firstAppear();
                           final transformY =
-                              isFirstAppear
-                                  ? -34.0
-                                  : isMarkDeleted
+                              isMarkDeleted
                                   ? -(effectiveToastHeight + gap * 2) +
                                       baseHeight
                                   : baseHeight;
-                          final scale = isFirstAppear ? 0.97 : baseScale;
-                          final opacity =
-                              (isMarkDeleted || isFirstAppear)
-                                  ? 0.0
-                                  : baseOpacity;
+                          final opacity = isMarkDeleted ? 0.0 : baseOpacity;
                           final dragPosition = manualDragPosition();
 
-                          final appearOffsetMotion =
-                              isFirstAppear
-                                  ? const CurvedMotion(
-                                    Durations.medium1,
-                                    Curves.easeOutExpo,
-                                  )
-                                  : const Motion.snappySpring(
-                                    duration: Duration(milliseconds: 500),
-                                  );
-                          final appearScaleMotion =
-                              isFirstAppear
-                                  ? (const Motion.snappySpring()).segment(
-                                    length: 0.1,
-                                  )
-                                  : const Motion.snappySpring(
-                                    duration: Duration(milliseconds: 500),
-                                  );
-                          final appearOpacityMotion =
-                              isFirstAppear
-                                  ? const Motion.linear(Durations.medium1)
-                                  : const Motion.snappySpring();
 
                           return ((
                             Offset transform,
@@ -752,10 +740,20 @@ class ToastViewer extends StatelessWidget {
                           }).motion(
                             MotionArgument.offset(
                               Offset(0.0, transformY),
-                              appearOffsetMotion,
+                              const Motion.snappySpring(
+                                duration: Duration(milliseconds: 500),
+                              ),
                             ),
-                            MotionArgument.single(scale, appearScaleMotion),
-                            MotionArgument.single(opacity, appearOpacityMotion),
+                            MotionArgument.single(
+                              baseScale,
+                              const Motion.snappySpring(
+                                duration: Duration(milliseconds: 500),
+                              ),
+                            ),
+                            MotionArgument.single(
+                              opacity,
+                              const Motion.snappySpring(),
+                            ),
                           );
                         },
                       ),

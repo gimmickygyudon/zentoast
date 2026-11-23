@@ -215,6 +215,42 @@ Toast(
 ).show(context);
 ```
 
+### Actions
+
+Pass `ToastAction` objects when creating a toast and render them in your
+builder. The actions are generic callbacks: zentoast does not run them or
+dismiss the toast automatically. Use an accessible button widget, such as
+`TextButton`, and decide in your callback whether to hide the toast.
+
+```dart
+late final Toast toast;
+toast = Toast(
+  actions: [
+    ToastAction(label: 'Open', onPressed: () {
+      toast.hide(context);
+      onOpen();
+    }),
+    ToastAction(label: 'Reply', onPressed: onReply),
+  ],
+  builder: (toast) => Material(
+    child: Row(
+      children: [
+        const Expanded(child: Text('New notification')),
+        for (final action in toast.actions)
+          TextButton(onPressed: action.onPressed, child: Text(action.label)),
+      ],
+    ),
+  ),
+);
+toast.show(context);
+```
+
+Here `onOpen` and `onReply` are callbacks supplied by your application. Toasts
+without actions continue to work as before. Actions are copied into an
+immutable list, in the order supplied. Normal viewer auto-dismissal still
+applies; set `ToastViewer(delay: null)` if actions must remain available until
+the toast is explicitly hidden.
+
 ---
 
 ## Positioning
